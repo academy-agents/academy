@@ -67,12 +67,14 @@ async def test_default_client_timeout_disables_total_cap(
     http_exchange_server: tuple[str, int],
 ) -> None:
     # aiohttp's default ClientTimeout(total=300) breaks SSE long-poll
-    # listens after 5 minutes; the factory default must override it.
+    # listens after 5 minutes; the factory default must override it. A
+    # read timeout is still needed to detect a stalled listen.
     host, port = http_exchange_server
     url = f'http://{host}:{port}'
     factory = HttpExchangeFactory(url)
     assert factory._info.client_timeout is not None
     assert factory._info.client_timeout.total is None
+    assert factory._info.client_timeout.sock_read is not None
     async with await factory._create_transport() as transport:
         assert transport._session.timeout.total is None
 
@@ -417,6 +419,37 @@ async def test_listen_receive_event(
             for _ in range(3):
                 received = await anext(listener)
                 assert received == message
+
+
+@pytest.mark.asyncio
+async def test_listen_reconnects_on_stream_error(
+    http_exchange_factory: HttpExchangeFactory,
+) -> None:
+    # Regression test: a connection cut while reading the event stream
+    # used to raise out of listen() instead of reconnecting.
+    uid = UserId.new()
+    aid: AgentId[Any] = AgentId.new()
+    message = Message.create(src=uid, dest=aid, body=PingRequest())
+
+    cut_response = mock.MagicMock()
+    cut_response.content.__aiter__.side_effect = aiohttp.ClientPayloadError()
+    response = mock.MagicMock()
+    response.content.__aiter__.return_value = [
+        f'data: {message.model_dump_json()}'.encode(),
+        b'',
+    ]
+
+    async with await http_exchange_factory._create_transport() as transport:
+        transport._retry_time_ms = 0
+        with mock.patch.object(
+            transport._session,
+            'request',
+            new=mock.AsyncMock(),
+        ) as mock_request:
+            mock_request.side_effect = [cut_response, response]
+
+            listener = transport.listen(timeout=TEST_WAIT_TIMEOUT)
+            assert await anext(listener) == message
 
 
 @pytest.mark.asyncio

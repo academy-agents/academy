@@ -633,7 +633,10 @@ class Manager(Generic[ExchangeTransportT], NoPickleMixin):
         if registration is None:
             agent_type = agent if isinstance(agent, type) else type(agent)
             registration = await self.register_agent(agent_type, name=name)
-        elif registration.agent_id in self._acbs:
+        elif (
+            registration.agent_id in self._acbs
+            and not self._acbs[registration.agent_id].task.done()
+        ):
             raise RuntimeError(
                 f'{registration.agent_id} has already been executed.',
             )

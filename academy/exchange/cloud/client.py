@@ -336,19 +336,28 @@ class HttpExchangeTransport(ExchangeTransportMixin, NoPickleMixin):
                 _raise_for_status(response, self.mailbox_id)
 
                 current_message_lines: list[str] = []
-                async for line_in_bytes in response.content:
-                    line = line_in_bytes.decode('utf8')  # type: str
-                    line = line.rstrip('\n').rstrip('\r')
-                    if line == '':
-                        message = await self.parse(current_message_lines)
-                        current_message_lines = []
-                        if message is None:
+                try:
+                    async for line_in_bytes in response.content:
+                        line = line_in_bytes.decode('utf8')  # type: str
+                        line = line.rstrip('\n').rstrip('\r')
+                        if line == '':
+                            message = await self.parse(current_message_lines)
+                            current_message_lines = []
+                            if message is None:
+                                continue
+                            prev_time = time.time()
+                            yield message
                             continue
-                        prev_time = time.time()
-                        yield message
-                        continue
 
-                    current_message_lines.append(line)
+                        current_message_lines.append(line)
+                except aiohttp.ClientError as e:
+                    # The stream can be cut mid-body (e.g., a connection
+                    # reset or a proxy closing it) or stall until the read
+                    # timeout. Reopen it, as if it had ended normally.
+                    logger.warning(
+                        f'Listen stream for mailbox {self.mailbox_id} was '
+                        f'interrupted, reconnecting: {e!r}',
+                    )
 
             current_time = time.time()
             if timeout and current_time - prev_time > timeout:
@@ -621,11 +630,13 @@ class HttpExchangeFactory(ExchangeFactory[HttpExchangeTransport]):
             Only set to false for testing or local development.
         client_timeout: Timeout applied to the underlying
             [`aiohttp.ClientSession`][aiohttp.ClientSession]. Defaults to
-            `aiohttp.ClientTimeout(total=None, sock_connect=30)`, which
+            `ClientTimeout(total=None, sock_connect=30, sock_read=60)`, which
             disables aiohttp's default 5-minute total request cap so that
-            long-lived SSE listen connections are not severed mid-stream.
-            Pass a custom [`aiohttp.ClientTimeout`][aiohttp.ClientTimeout] to
-            override.
+            long-lived SSE listen connections are not severed mid-stream,
+            and detects listen connections that silently stop receiving data
+            so they can be reopened. Pass a custom
+            [`aiohttp.ClientTimeout`][aiohttp.ClientTimeout] to override;
+            it must set `sock_read` to keep detecting stalled connections.
         retries: Number of times to retry transient error messages received
             from the exchange server.
         initial_retry_backoff: Seconds to wait before retrying. Retry is
@@ -660,8 +671,15 @@ class HttpExchangeFactory(ExchangeFactory[HttpExchangeTransport]):
             # aiohttp's default ClientTimeout(total=300) closes SSE listen
             # connections after 5 minutes, leaving agents unable to receive
             # further messages. Disable the total cap and keep a connect
-            # timeout so unreachable hosts still fail fast.
-            client_timeout = aiohttp.ClientTimeout(total=None, sock_connect=30)
+            # timeout so unreachable hosts still fail fast. The read timeout
+            # catches a listen stream that silently stops receiving data
+            # (e.g., a half-open connection), which would otherwise block
+            # forever; the exchange pings open streams every 15 seconds.
+            client_timeout = aiohttp.ClientTimeout(
+                total=None,
+                sock_connect=30,
+                sock_read=60,
+            )
 
         self._info = _HttpConnectionInfo(
             url=url,

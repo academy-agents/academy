@@ -620,7 +620,11 @@ class HttpExchangeFactory(ExchangeFactory[HttpExchangeTransport]):
 
     Args:
         url: Address of HTTP exchange. Defaults to the Academy-hosted exchange
-        auth_method: Method to get authorization headers
+        auth_method: Method to get authorization headers. Set to `'globus'`
+            for the Academy-hosted exchange unless `additional_headers`
+            already has an `Authorization` header. Then a 403 is retried once
+            with the current headers and raised as a `ForbiddenError`
+            instead of starting a Globus login.
         additional_headers: Any other information necessary to communicate
             with the exchange. Used for passing the Globus bearer token
         request_timeout_s: Server-side maximum length (seconds) of an SSE
@@ -661,7 +665,12 @@ class HttpExchangeFactory(ExchangeFactory[HttpExchangeTransport]):
         if additional_headers is None:
             additional_headers = {}
 
-        if url == DEFAULT_EXCHANGE_URL:
+        # A caller that supplies its own token manages it, so a 403 should
+        # reach the caller instead of starting an interactive Globus login.
+        if (
+            url == DEFAULT_EXCHANGE_URL
+            and 'Authorization' not in additional_headers
+        ):
             auth_method = 'globus'
 
         if 'Authorization' not in additional_headers:

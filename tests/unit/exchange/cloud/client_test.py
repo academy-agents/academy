@@ -100,6 +100,13 @@ def test_default_exchange():
         get_auth_headers.assert_called_once_with('globus')
 
 
+def test_default_exchange_with_caller_token_skips_globus_login():
+    factory = HttpExchangeFactory(
+        additional_headers={'Authorization': '<token>'},
+    )
+    assert factory._auth_method is None
+
+
 def test_default_exchange_from_transport():
     uid = UserId.new()
     with mock.patch(

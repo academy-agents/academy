@@ -30,6 +30,7 @@ repos:
       - id: mypy
         additional_dependencies:
           - aiohttp
+          - asyncpg
           - culsans
           - globus-sdk>=4,<5
           - proxystore>=1,<3

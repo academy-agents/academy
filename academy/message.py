@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from enum import IntEnum
+from functools import lru_cache
 from typing import Any
 from typing import cast
 from typing import Generic
@@ -368,6 +369,25 @@ ResponseT = TypeVar('ResponseT', bound=Response)
 ResponseT_co = TypeVar('ResponseT_co', bound=Response, covariant=True)
 
 
+@lru_cache(maxsize=1)
+def _body_name_by_kind() -> dict[str, str]:
+    """Map the `kind` discriminator value to the body class name.
+
+    Lets `Message.body_type` report the real body class even when the
+    body is still lazily held as a `dict` after JSON/bytes
+    deserialization.
+    """
+    mapping: dict[str, str] = {}
+    for body_cls in get_args(Body):
+        kind_field = body_cls.model_fields.get('kind')
+        if kind_field is None:
+            continue
+        for value in get_args(kind_field.annotation):
+            if isinstance(value, str):
+                mapping[value] = body_cls.__name__
+    return mapping
+
+
 class Header(BaseModel):
     """Message metadata header.
 
@@ -613,10 +633,31 @@ class Message(BaseModel, Generic[BodyT]):
         """
         return self.model_dump_json().encode('utf-8')
 
+    @property
+    def body_type(self) -> str:
+        """Name of the body's concrete message class.
+
+        When the body is still lazily held as a `dict` (e.g. right after
+        [`model_validate_json()`][pydantic.BaseModel.model_validate_json]
+        or
+        [`model_deserialize()`][academy.message.Message.model_deserialize]),
+        the class name is resolved from the `kind` discriminator so
+        logs show the real message type (e.g. `'PingRequest'`) instead
+        of `'dict'`. No body deserialization is triggered.
+        """
+        body = self.body
+        if isinstance(body, dict):
+            kind = body.get('kind')
+            if isinstance(kind, str):
+                name = _body_name_by_kind().get(kind)
+                if name is not None:
+                    return name
+        return type(body).__name__
+
     def log_extra(self) -> dict[str, object]:
         """Returns extra info useful in logs about this Message."""
         return {
-            'academy.message_type': type(self.body).__name__,
+            'academy.message_type': self.body_type,
             'academy.src': self.src,
             'academy.dest': self.dest,
             'academy.message_tag': self.tag,

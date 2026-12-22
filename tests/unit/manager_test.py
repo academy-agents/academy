@@ -25,6 +25,7 @@ from academy.exchange import LocalExchangeTransport
 from academy.exchange import UserExchangeClient
 from academy.logging.configs.file import FileLogging
 from academy.manager import Manager
+from academy.runtime import RuntimeConfig
 from testing.agents import EmptyAgent
 from testing.agents import IdentityAgent
 from testing.agents import SleepAgent
@@ -581,6 +582,31 @@ async def test_ping_cancelled_error(
         handle = await manager.launch(agent)
         with pytest.raises(PingCancelledError):
             await handle.ping(timeout=TEST_CONNECTION_TIMEOUT)
+
+
+@pytest.mark.asyncio
+async def test_relaunch_after_error(
+    exchange_client: UserExchangeClient[LocalExchangeTransport],
+) -> None:
+    agent = FailOnStartupAgent(max_errors=1)
+    config = RuntimeConfig(terminate_on_error=False)
+    async with Manager(exchange_client) as manager:
+        registration = await manager.register_agent(FailOnStartupAgent)
+        handle = await manager.launch(
+            agent,
+            registration=registration,
+            config=config,
+        )
+        await manager.wait({handle})
+
+        relaunched = await manager.launch(
+            agent,
+            registration=registration,
+            config=config,
+        )
+        assert relaunched.agent_id == handle.agent_id
+        await relaunched.ping(timeout=TEST_CONNECTION_TIMEOUT)
+        await relaunched.shutdown()
 
 
 @pytest.mark.asyncio

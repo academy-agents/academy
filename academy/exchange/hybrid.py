@@ -331,7 +331,7 @@ class HybridExchangeTransport(ExchangeTransportMixin, NoPickleMixin):
         await self._socket_pool.send(address, message.model_serialize())
         logger.debug(
             'Sent %s to %s via p2p at %s',
-            type(message.body).__name__,
+            message.body_type,
             message.dest,
             address,
             extra=message.log_extra()
@@ -386,7 +386,7 @@ class HybridExchangeTransport(ExchangeTransportMixin, NoPickleMixin):
             )
             logger.debug(
                 'Sent %s to %s via redis',
-                type(message.body).__name__,
+                message.body_type,
                 message.dest,
                 extra=message.log_extra(),
             )
@@ -483,7 +483,7 @@ class HybridExchangeTransport(ExchangeTransportMixin, NoPickleMixin):
         message: Message[Any] = Message.model_deserialize(raw[1])
         logger.debug(
             'Received %s to %s via redis',
-            type(message.body).__name__,
+            message.body_type,
             self.mailbox_id,
             extra=message.log_extra(),
         )
@@ -532,7 +532,7 @@ class HybridExchangeTransport(ExchangeTransportMixin, NoPickleMixin):
         message: Message[Any] = Message.model_deserialize(payload)
         logger.debug(
             'Received %s to %s via p2p',
-            type(message.body).__name__,
+            message.body_type,
             self.mailbox_id,
             extra=message.log_extra(),
         )

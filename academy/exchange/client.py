@@ -230,7 +230,7 @@ class ExchangeClient(abc.ABC, Generic[ExchangeTransportT]):
         await self._transport.send(message)
         logger.debug(
             'Sent %s to %s',
-            type(message.body).__name__,
+            message.body_type,
             message.dest,
             extra=message.log_extra(),
         )
@@ -318,7 +318,7 @@ class ExchangeClient(abc.ABC, Generic[ExchangeTransportT]):
             async for message in self._transport.listen():
                 logger.debug(
                     'Received %s from %s for %s',
-                    type(message.body).__name__,
+                    message.body_type,
                     message.src,
                     self.client_id,
                     extra=message.log_extra(),

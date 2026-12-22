@@ -31,6 +31,7 @@ from academy.message import SuccessResponse
 from testing.agents import EmptyAgent
 from testing.constant import TEST_HEARTBEAT_INTERVAL
 from testing.constant import TEST_HEARTBEAT_STALE
+from testing.constant import TEST_SLEEP_INTERVAL
 from testing.constant import TEST_WAIT_TIMEOUT
 from testing.fixture import EXCHANGE_FACTORY_TYPES
 
@@ -415,6 +416,22 @@ async def test_heartbeat_status_bad_entity(
     uid = UserId.new()
     with pytest.raises(BadEntityIdError):
         await client.heartbeat_status(uid)
+
+
+@pytest.mark.asyncio
+async def test_heartbeat_continues_after_error() -> None:
+    config = ExchangeClientConfig(heartbeat_interval=TEST_SLEEP_INTERVAL)
+    factory = LocalExchangeFactory(config=config)
+    async with await factory.create_user_client(
+        start_listener=False,
+    ) as client:
+        with mock.patch.object(
+            client._transport,
+            'update_heartbeat',
+            side_effect=OSError('Network is unreachable'),
+        ) as update_heartbeat:
+            await asyncio.sleep(3 * TEST_SLEEP_INTERVAL)
+            assert update_heartbeat.await_count > 1
 
 
 @pytest.mark.asyncio

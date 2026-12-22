@@ -334,7 +334,20 @@ class ExchangeClient(abc.ABC, Generic[ExchangeTransportT]):
             MailboxTerminatedError,
         ):
             while True:
-                await self.update_heartbeat()
+                try:
+                    await self.update_heartbeat()
+                except MailboxTerminatedError:
+                    raise
+                except Exception as e:
+                    # Keep beating after an error (e.g., a network outage)
+                    # so a live client is not reported as inactive for good.
+                    logger.warning(
+                        'Failed to update heartbeat for %s (%s: %s)',
+                        self.client_id,
+                        type(e).__name__,
+                        e,
+                        extra={'academy.mailbox_id': self.client_id},
+                    )
                 await asyncio.sleep(self.config.heartbeat_interval)
 
     def _start_heartbeat(self) -> None:

@@ -277,17 +277,20 @@ class SimpleSocketServer:
         self,
         reader: asyncio.StreamReader,
     ) -> bytes:
-        header = await reader.read(MESSAGE_HEADER_SIZE)
-        if len(header) == 0:  # pragma: no cover
-            return b''
+        try:
+            header = await reader.readexactly(MESSAGE_HEADER_SIZE)
+        except asyncio.IncompleteReadError as e:
+            if len(e.partial) == 0:
+                # Client closed the connection between messages.
+                return b''
+            raise
         message_size = _get_size_from_header(header)
 
         buffer = bytearray(message_size)
         received = 0
         while received < message_size:
             nbytes = min(message_size - received, MESSAGE_CHUNK_SIZE)
-            chunk = await reader.read(nbytes)
-            # buffer.extend(chunk)
+            chunk = await reader.readexactly(nbytes)
             buffer[received : received + len(chunk)] = chunk
             received += len(chunk)
 
@@ -321,11 +324,13 @@ class SimpleSocketServer:
             while not reader.at_eof():  # pragma: no branch
                 try:
                     message = await self._read_message(reader)
-                except asyncio.IncompleteReadError:  # pragma: no cover
-                    reader.feed_eof()
-                    continue
+                except asyncio.IncompleteReadError:
+                    logger.warning(
+                        'Client disconnected before sending a full message.',
+                    )
+                    break
                 else:
-                    if len(message) == 0:  # pragma: no cover
+                    if len(message) == 0:
                         break
                     response = await self.handler(message)
                     if response is not None:  # pragma: no break

@@ -270,6 +270,43 @@ async def test_simple_socket_server_client_disconnect_early(
         pass
 
 
+@pytest.mark.parametrize(
+    'partial',
+    (
+        # Header is cut off
+        _make_header(b'hello')[:2],
+        # Header is complete but the body is cut off
+        _make_header(b'hello') + b'he',
+    ),
+)
+@pytest.mark.asyncio(loop_scope='module')
+async def test_simple_socket_server_client_disconnect_mid_message(
+    simple_socket_server: SimpleSocketServer,
+    partial: bytes,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async with await SimpleSocket.connect(
+        simple_socket_server.host,
+        simple_socket_server.port,
+    ) as socket:
+        socket.writer.write(partial)
+        await socket.writer.drain()
+        socket.writer.write_eof()
+        # The server closes its side once it sees the truncated message
+        assert await asyncio.wait_for(socket.reader.read(), timeout=5) == b''
+
+    assert 'Client disconnected before sending a full message' in caplog.text
+    assert 'Error in client handler task' not in caplog.text
+
+    # The server must still be able to serve other clients
+    async with await SimpleSocket.connect(
+        simple_socket_server.host,
+        simple_socket_server.port,
+    ) as socket:
+        await socket.send(b'ping')
+        assert await asyncio.wait_for(socket.recv(), timeout=5) == b'ping'
+
+
 def test_get_address_by_hostname() -> None:
     assert isinstance(address_by_hostname(), str)
 

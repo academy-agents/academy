@@ -512,7 +512,6 @@ class Manager(Generic[ExchangeTransportT], NoPickleMixin):
         while not self._closed.is_set():  # pragma: no branch
             run_count += 1
             if retries > 0:
-                retries -= 1
                 # Override this configuration for the case where the agent
                 # fails and we will be restarting it.
                 spec.config = original_config.model_copy(
@@ -568,6 +567,7 @@ class Manager(Generic[ExchangeTransportT], NoPickleMixin):
                         )
                     raise
                 else:
+                    retries -= 1
                     logger.exception(
                         'Restarting %s due to exception',
                         agent_id,

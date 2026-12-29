@@ -23,6 +23,7 @@ from academy.exchange import HttpExchangeFactory
 from academy.exchange import LocalExchangeFactory
 from academy.exchange import LocalExchangeTransport
 from academy.exchange import UserExchangeClient
+from academy.exchange.mailbox_status import MailboxStatus
 from academy.logging.configs.file import FileLogging
 from academy.manager import Manager
 from testing.agents import EmptyAgent
@@ -607,6 +608,52 @@ async def test_retry_on_error(
 
         # assert agent.errors == 2
         await handle.shutdown()
+
+
+class CountStartsAgent(Agent):
+    def __init__(self, failures: int) -> None:
+        self.failures = failures
+        self.starts = 0
+
+    async def agent_on_startup(self) -> None:
+        self.starts += 1
+        if self.starts <= self.failures:
+            raise RuntimeError('Agent startup failed')
+
+
+@pytest.mark.parametrize('max_retries', (1, 2))
+@pytest.mark.asyncio
+async def test_retry_succeeds_on_last_retry(
+    max_retries: int,
+    exchange_client: UserExchangeClient[LocalExchangeTransport],
+) -> None:
+    agent = CountStartsAgent(failures=max_retries)
+    async with Manager(exchange_client, max_retries=max_retries) as manager:
+        handle = await manager.launch(agent)
+        with pytest.raises(TimeoutError):
+            await manager.wait({handle}, timeout=TEST_SLEEP_INTERVAL * 10)
+        assert manager.running() == {handle.agent_id}
+        assert agent.starts == max_retries + 1
+
+
+@pytest.mark.parametrize('max_retries', (0, 1, 2))
+@pytest.mark.asyncio
+async def test_retries_exhausted(
+    max_retries: int,
+    exchange_client: UserExchangeClient[LocalExchangeTransport],
+) -> None:
+    agent = CountStartsAgent(failures=max_retries + 1)
+    manager = Manager(exchange_client, max_retries=max_retries)
+    handle = await manager.launch(agent)
+    await manager.wait({handle}, timeout=TEST_WAIT_TIMEOUT)
+
+    assert agent.starts == max_retries + 1
+    # The mailbox is kept open between retries but not after the last failure.
+    status = await exchange_client.status(handle.agent_id)
+    assert status == MailboxStatus.TERMINATED
+
+    with pytest.raises(RuntimeError, match='Agent startup failed'):
+        await manager.close()
 
 
 @pytest.mark.parametrize('raise_error', (True, False))

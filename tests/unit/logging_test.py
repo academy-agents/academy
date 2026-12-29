@@ -29,6 +29,18 @@ def test_console_logging(color: bool, extra: bool, capteesys) -> None:
         assert 'Test logging' in capteesys.readouterr().out
 
 
+def test_context_uninitialized_after_exception(tmp_path) -> None:
+    lc = FileLogging(logfile=tmp_path / 'log')
+    root = logging.getLogger()
+    handlers = list(root.handlers)
+
+    with pytest.raises(RuntimeError, match='body failed'), log_context(lc):
+        raise RuntimeError('body failed')
+
+    assert lc.uuid not in initialized_log_contexts
+    assert root.handlers == handlers
+
+
 def test_none_logging() -> None:
     with log_context(None):
         logger = logging.getLogger()

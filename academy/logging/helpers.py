@@ -196,18 +196,23 @@ def log_context(c: LogConfig | None) -> Generator[None, None, None]:
 
         assert c.uuid in initialized_log_contexts
 
-    yield
+    try:
+        yield
+    finally:
+        with log_context_lock:
+            # Buggy use of reference counting might have removed this from the
+            # structure, if unpaired references have been dropped.
+            assert c.uuid in initialized_log_contexts
 
-    with log_context_lock:
-        # Buggy use of reference counting might have removed this from the
-        # structure, if unpaired references have been dropped.
-        assert c.uuid in initialized_log_contexts
-
-        if initialized_log_contexts[c.uuid].count > 1:
-            logger.debug('Configuration is still in use - not uninitializing')
-            initialized_log_contexts[c.uuid].count -= 1
-        else:
-            logger.debug('Configuration has no more users - uninitializing')
-            assert initialized_log_contexts[c.uuid].count == 1
-            initialized_log_contexts[c.uuid].uninit()
-            del initialized_log_contexts[c.uuid]
+            if initialized_log_contexts[c.uuid].count > 1:
+                logger.debug(
+                    'Configuration is still in use - not uninitializing',
+                )
+                initialized_log_contexts[c.uuid].count -= 1
+            else:
+                logger.debug(
+                    'Configuration has no more users - uninitializing',
+                )
+                assert initialized_log_contexts[c.uuid].count == 1
+                initialized_log_contexts[c.uuid].uninit()
+                del initialized_log_contexts[c.uuid]
